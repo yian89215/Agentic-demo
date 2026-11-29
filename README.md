@@ -4,14 +4,11 @@
 
 **公開 Demo：** [開啟 Essay Writer](https://elections-parliament-separation-judges.trycloudflare.com/)
 
-### Windows background startup
-
-To start the local Essay Writer and a Cloudflare Quick Tunnel after signing in to Windows, install `cloudflared` and run `powershell -ExecutionPolicy Bypass -File .\scripts\install-web-startup.ps1` from the project root. The installer adds a shortcut to the current Windows user's Startup folder and starts the services immediately. The current public URL is written to `.cache/background-web/public-url.txt`; logs are in `.cache/background-web/`. Quick Tunnel URLs can change after restart. This setup runs after user sign-in, requires this computer to stay on and connected, and does not provide a fixed domain.
 
 ## 我希望透過這個作品呈現三個實作重點
 
-1. **LangGraph 節點與迴圈設計**：規劃、研究、撰寫、審稿各自獨立成節點，由依審稿結果決定交付，或回到研究補查資料後重寫，像是一個研究生反覆的做研究。
-2. **State 設計**：透過State裡面的參數設計，讓整個流程能保有Context，各節點針對自己任務所需要的資訊讀取並更新共享記憶參數。
+1. **LangGraph 節點與迴圈設計**：規劃、研究、撰寫、審稿各自獨立成節點，由審稿結果決定交付最終成果，或回到研究階段補查資料後重西修改，像是一個研究生反覆的做研究。
+2. **State 設計**：透過State裡面的參數設計維護跨節點共享記憶，讓整個流程能保有Context，各階段的節點針對自己任務所需要的資訊讀取並更新特定共享記憶參數（如：撰寫者就需讀取第一階段規劃者所撰寫的規劃報告，以及研究者所搜集的資料與審稿者所提出的修改建議）。
 3. **MCP 工具動態調用**：搜尋與資料讀取封裝成 MCP Server，模型依任務自行選工具。
 
 ## 流程
