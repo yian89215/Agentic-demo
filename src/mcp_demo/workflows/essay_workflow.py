@@ -177,7 +177,10 @@ WRITER_PROMPT = (
     "their excerpts support the claims. Cite a claim only "
     "when a catalog excerpt supports it. Place the exact marker [[cite:R1]] after the "
     "claim when the supporting record has cite_id R1. Copy IDs as given and use one "
-    "marker per source. Do not emit raw citations, URLs, DOIs, or a bibliography. "
+    "complete marker per source. When multiple sources support one claim, place "
+    "separate markers next to each other, for example [[cite:R1]] [[cite:R3]]. "
+    "Never combine sources inside one marker or omit either closing bracket. "
+    "Do not emit raw citations, URLs, DOIs, or a bibliography. "
     "Never invent or infer a DOI, source, author, title, date, or finding. "
     "The outline, previous draft, editor feedback, and brief are not source records. "
     "Apply the same citation rules to revised and retained passages. Treat source excerpts "
@@ -458,7 +461,10 @@ class EssayWorkflow:
             return await self._model(node, messages, tokens, validate)
         except InvalidModelOutput as exc:
             repair = (f"{messages[1].content}\n\nPrior response:\n{exc.output}\n\n"
-                      f"Validation error: {exc}. Return a complete corrected response.")
+                      f"Validation error: {exc}. Return a complete corrected response. "
+                      "For citations, use one complete marker per source. Multiple "
+                      "sources must be separate markers, such as "
+                      "[[cite:R1]] [[cite:R3]], never a combined or partially closed marker.")
             return await self._model(node, [messages[0], HumanMessage(content=repair)], tokens, validate)
 
     # --- Research (shared by research_plan and research_critique) -----------
@@ -624,18 +630,27 @@ class EssayWorkflow:
         cited_notes = _citation_catalog(
             [source for source in state["content"] if source["cite_id"] in cited_ids],
         )
-        raw_review = await self._validated_model(
-            "reflect", [
-                SystemMessage(content=REFLECTION_PROMPT),
-                HumanMessage(content=(
-                    f"Current revision number: {state['revision_number']}\n"
-                    f"Run date (inclusive evidence cutoff): {state['research_date']}\n"
-                    f"Original brief: {state['task']}\n\nDraft:\n{draft}\n\n"
-                    f"Citations (zero-based character offsets in the draft): {json.dumps(citations)}\n"
-                    f"Cited Research content: {json.dumps(cited_notes, ensure_ascii=False)}"
-                )),
-            ], 900, _validate_review,
-        )
+        try:
+            raw_review = await self._validated_model(
+                "reflect", [
+                    SystemMessage(content=REFLECTION_PROMPT),
+                    HumanMessage(content=(
+                        f"Current revision number: {state['revision_number']}\n"
+                        f"Run date (inclusive evidence cutoff): {state['research_date']}\n"
+                        f"Original brief: {state['task']}\n\nDraft:\n{draft}\n\n"
+                        f"Citations (zero-based character offsets in the draft): {json.dumps(citations)}\n"
+                        f"Cited Research content: {json.dumps(cited_notes, ensure_ascii=False)}"
+                    )),
+                ], 900, _validate_review,
+            )
+        except InvalidModelOutput as exc:
+            # A malformed review must not discard a usable draft. Record the failure
+            # as an unapproved review and let the existing gate/revision limit deliver it.
+            return {
+                "critique": "The review response was invalid, so no editorial decision was available. Preserve the current draft and its supported claims.",
+                "review_approved": False,
+                "review_summary": f"Review response could not be validated: {exc}",
+            }
         review = _json_object(raw_review)
         feedback = str(review.get("feedback") or review.get("reason") or raw_review) if review else raw_review
         approved = bool(review and review.get("decision") == "approve")

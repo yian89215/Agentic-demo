@@ -2,7 +2,7 @@
 
 這個專案將學術寫作的流程拆成 **規劃 → 研究 → 撰寫 → 審稿**，用 LangGraph 的共享狀態與條件路由串接成可修訂的迴圈。模型在本機 Ollama 執行，外部工具全部透過 MCP 呼叫，並附上即時視覺化網頁觀察每個節點的執行過程。
 
-**Demo：** <http://127.0.0.1:8000/>（本機啟動後開啟，作法見「快速開始」）
+**公開 Demo：** [開啟 Essay Writer](https://symphony-blackberry-arbitrary-caution.trycloudflare.com/)
 
 ## 我希望透過這個作品呈現三個實作重點
 
