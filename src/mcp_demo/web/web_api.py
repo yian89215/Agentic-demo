@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from mcp_demo.client.mcp_chatbot import DEFAULT_CONFIG, PROJECT_ROOT
 from mcp_demo.client.mcp_client_manager import MCPClientManager
 from mcp_demo.client.llm_client import LLMClient
-from mcp_demo.workflows.essay_writer import EssayWriter
+from mcp_demo.workflows.essay_workflow import EssayWorkflow
 
 
 STATIC_DIR = Path(__file__).resolve().parent
@@ -102,7 +102,7 @@ async def execute(run: Run, config: Path) -> None:
             raise
         run.emit("connection", "complete", None,
                  {"servers": ["research"]}, perf_counter() - started)
-        await EssayWriter(manager, LLMClient(), run.emit).run(run.query, run.max_revisions)
+        await EssayWorkflow(manager, LLMClient(), run.emit).run(run.query, run.max_revisions)
     except Exception as exc:
         run.emit("run", "error", None, str(exc))
     finally:
@@ -141,8 +141,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(query, str) or not query.strip():
                 raise ValueError("Enter an essay topic")
             max_revisions = payload.get("max_revisions", 1)
-            if type(max_revisions) is not int or not 0 <= max_revisions <= 2:
-                raise ValueError("max_revisions must be an integer from 0 to 2")
+            if type(max_revisions) is not int or not 0 <= max_revisions <= 5:
+                raise ValueError("max_revisions must be an integer from 0 to 5")
         except (ValueError, json.JSONDecodeError, AttributeError) as exc:
             self.send_json(400, {"error": str(exc)})
             return
@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.stream(run)
             return
         filename = "index.html" if path == "/" else path.lstrip("/")
-        if filename not in {"index.html", "app.js", "style.css"}:
+        if filename not in {"index.html", "app.js", "style.css", "trace.js", "trace.css", "showcase-run.json"}:
             self.send_error(404)
             return
         file_path = STATIC_DIR / filename

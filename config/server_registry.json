@@ -11,7 +11,7 @@
     "research": {
       "command": "${PYTHON}",
       "args": [
-        "${PROJECT_ROOT}/src/mcp_demo/servers/research_server.py"
+        "${PROJECT_ROOT}/src/mcp_demo/mcp_servers/research_server.py"
       ],
       "env": {
         "PAPERS_DIR": "${PAPERS_DIR}"

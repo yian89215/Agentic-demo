@@ -17,7 +17,7 @@ from mcp_demo.client.mcp_client_manager import MCPClientManager
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG = PROJECT_ROOT / "config" / "mcp_servers.json"
+DEFAULT_CONFIG = PROJECT_ROOT / "config" / "server_registry.json"
 
 
 class MCPChatbot:
