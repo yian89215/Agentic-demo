@@ -10,7 +10,7 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -174,11 +174,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            else:
-                self.stream(run)
+            elif parts[4] == "events":
+                query = parse_qs(urlparse(self.path).query)
+                if "after" in query:
+                    try:
+                        after = int(query["after"][0])
+                    except (ValueError, IndexError):
+                        self.send_json(400, {"error": "Invalid event cursor"})
+                        return
+                    with run.condition:
+                        events = [event for event in run.events if event["seq"] > after]
+                        done = run.done
+                    self.send_json(200, {"events": events, "done": done})
+                else:
+                    self.stream(run)
             return
         filename = "index.html" if path == "/" else path.lstrip("/")
-        if filename not in {"index.html", "app.js", "style.css", "trace.js", "trace.css", "showcase-run.json"}:
+        if filename not in {"index.html", "app.js", "style.css", "trace.js", "trace.css"}:
             self.send_error(404)
             return
         file_path = STATIC_DIR / filename
@@ -187,9 +199,13 @@ class Handler(BaseHTTPRequestHandler):
     def stream(self, run: Run) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         try:
+            # Flush immediately so reverse proxies and browsers know the stream is live.
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
             index = max(0, int(self.headers.get("Last-Event-ID", "-1")) + 1)
             while True:
                 with run.condition:

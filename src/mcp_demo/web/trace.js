@@ -215,4 +215,3 @@ const originalReset=reset;reset=function(tab){finalVersion=null;originalReset(ta
 $('#runButton').classList.add('start-highlight');
 $('#questionForm').addEventListener('submit',()=>$('#runButton').classList.remove('start-highlight'),{capture:true});
 changeLanguage('zh-TW');reset();
-fetch('/showcase-run.json').then(response=>{if(!response.ok)throw Error('No captured run available');return response.json();}).then(data=>{if(currentRun||$('#runButton').disabled)return;loadReplay(data,{preserveForm:true});}).catch(error=>hint($('#result'),L(`預載紀錄：${error.message}。可輸入新題目執行。`,`Replay preload: ${error.message}. Enter a new topic to run.`)));

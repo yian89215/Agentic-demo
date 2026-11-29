@@ -64,6 +64,7 @@ class EssayState(TypedDict):
     formatted_draft: str              # current draft with publication references for readers
     critique: str                     # latest review feedback
     content: list[dict[str, str]]     # accumulated arXiv and web sources (id, title, summary, url)
+    research_queries: list[str]       # latest queries retained for deterministic broadening
     revision_number: int              # completed revision rounds
     max_revisions: int                # revision limit chosen by the user (0-3 in the UI)
     review_approved: bool             # parsed model decision from reflect
@@ -86,6 +87,29 @@ def _validate_queries(raw: str) -> str:
     ) or (data["use_tools"] and not queries):
         raise ValueError("Expected one or two arXiv queries when searching.")
     return raw
+
+
+def _requires_follow_up_search(feedback: str) -> bool:
+    """Require another search when review feedback asks for verifiable evidence."""
+    return re.search(
+        r"citation|cite|source|published paper|peer.review|literature|evidence|reference|"
+        r"引用|來源|来源|文獻|文献|論文|论文|證據|证据|查證|查证",
+        feedback,
+        re.IGNORECASE,
+    ) is not None
+
+
+def _broaden_arxiv_queries(queries: list[str], fallback: str) -> list[str]:
+    """Relax conjunctive queries while keeping their original search terms."""
+    broadened = []
+    for query in queries:
+        if re.search(r"\bAND\b", query, re.IGNORECASE):
+            broadened.append(re.sub(r"\s+AND\s+", " OR ", query, flags=re.IGNORECASE))
+        else:
+            broadened.append(query)
+    if not broadened and fallback.strip():
+        broadened.append(fallback.strip()[:120])
+    return list(dict.fromkeys(broadened))[:MAX_RESEARCH_QUERIES_PER_PROVIDER]
 
 
 def _validate_review(raw: str) -> str:
@@ -161,13 +185,17 @@ QUERY_PROMPT = (
     'Decide whether to search arXiv. Return JSON only: {"use_tools": true, "queries": ["query"]}. '
     'To skip search return {"use_tools": false, "queries": []}. '
     "Choose up to two short English arXiv queries, most useful first. Each query retrieves up to two papers. "
-    "Keep the topic's core concept in every query. Exclude "
+    "Use OR between synonyms or alternative names to broaden a concept, and use AND only "
+    "between essential concepts that must both match. Group OR alternatives in parentheses. "
+    "For example, (all:\"involuntary vocalization\" OR all:\"body sounds\") AND "
+    "(all:sonification OR all:\"interactive music\"). Keep the topic's core concept "
+    "in each query. Exclude "
     "writing instructions, output format, and venue names mentioned only as style examples. "
     "Search for evidence available through the run date, inclusive, or within any narrower "
     "date range requested by the user. For time-sensitive topics, look for recent evidence "
     "while retaining relevant foundational work when the requested range permits it. "
-    "Use arXiv field syntax and AND between two or three core concepts, e.g. "
-    "all:\"large language models\" AND all:programming AND all:education."
+    "If review feedback explicitly asks for papers, citations, sources, or evidence, "
+    "you must search and must not return use_tools=false. Return one or two distinct queries."
 )
 # generate: writes the essay; forbids invented sources.
 WRITER_PROMPT = (
@@ -468,7 +496,7 @@ class EssayWorkflow:
             return await self._model(node, [messages[0], HumanMessage(content=repair)], tokens, validate)
 
     # --- Research (shared by research_plan and research_critique) -----------
-    async def _research(self, node: str, task: str, state: EssayState) -> list[dict[str, str]]:
+    async def _research(self, node: str, task: str, state: EssayState) -> tuple[list[dict[str, str]], list[str]]:
         # The model selects providers and queries via JSON; Python validates and executes
         # the bounded MCP calls.
         # Record warnings for search failures so writing can continue without new sources.
@@ -485,15 +513,32 @@ class EssayWorkflow:
             f"\nRun date (inclusive evidence cutoff): {research_date}."
             "\nAvailable research tools: search_papers and extract_info (arXiv). "
         )
-        raw_queries = await self._validated_model("queries", [
-            SystemMessage(content=QUERY_PROMPT),
-            HumanMessage(content=query_prompt),
-        ], 500, _validate_queries)
-        decision = _json_object(raw_queries)
+        must_search = node == "research_critique" and _requires_follow_up_search(task)
+        fallback_queries = _broaden_arxiv_queries(
+            state.get("research_queries", []),
+            _research_terms(task if node == "research_critique" else state["task"]),
+        )
+        try:
+            raw_queries = await self._validated_model("queries", [
+                SystemMessage(content=QUERY_PROMPT),
+                HumanMessage(content=query_prompt),
+            ], 500, _validate_queries)
+            decision = _json_object(raw_queries)
+        except InvalidModelOutput as exc:
+            if not must_search and not fallback_queries:
+                raise
+            decision = {"use_tools": True, "queries": fallback_queries}
+            self.emit("queries", "complete", {"fallback": True, "reason": str(exc)}, decision, 0.0, None)
+        if must_search and not decision["use_tools"]:
+            decision = {"use_tools": True, "queries": fallback_queries}
+            self.emit("queries", "complete", {"fallback": True, "reason": "Review requires source research."},
+                      decision, 0.0, None)
         use_arxiv = decision["use_tools"]
         queries = []
         if use_arxiv:
             queries = [_arxiv_query(q) for q in _queries(json.dumps(decision["queries"]), state["task"])]
+            if must_search and not queries:
+                queries = fallback_queries
         new_sources: list[dict[str, str]] = []
         warnings: list[str] = []
         seen = {source["id"] for source in state["content"]}
@@ -574,7 +619,7 @@ class EssayWorkflow:
                    "selected_providers": {"arxiv": use_arxiv}},
                   perf_counter() - started, None)
         # The sources are accumulated by hand (no reducer on "content").
-        return state["content"] + new_sources
+        return state["content"] + new_sources, queries
 
     # --- Nodes (each returns only the State keys it updates) ----------------
     async def _plan_node(self, state: EssayState) -> dict[str, str]:
@@ -592,9 +637,10 @@ class EssayWorkflow:
             HumanMessage(content=prompt),
         ], 1200, _validate_plan)}
 
-    async def _initial_research_node(self, state: EssayState) -> dict[str, list[dict[str, str]]]:
+    async def _initial_research_node(self, state: EssayState) -> dict[str, Any]:
         # research_plan: first research round, based on the topic only.
-        return {"content": await self._research("research_plan", state["task"], state)}
+        content, queries = await self._research("research_plan", state["task"], state)
+        return {"content": content, "research_queries": queries}
 
     async def _write_node(self, state: EssayState) -> dict[str, str]:
         # generate: one user prompt combines topic, outline, research notes, the previous
@@ -684,8 +730,9 @@ class EssayWorkflow:
     async def _follow_up_research_node(self, state: EssayState) -> dict[str, Any]:
         # research_critique: research again using the reviewer's feedback, then count one
         # more revision round (even if the model decided to skip the tools).
-        content = await self._research("research_critique", state["critique"], state)
-        return {"content": content, "revision_number": state["revision_number"] + 1}
+        content, queries = await self._research("research_critique", state["critique"], state)
+        return {"content": content, "research_queries": queries,
+                "revision_number": state["revision_number"] + 1}
 
     def _answer_node(self, state: EssayState) -> dict[str, Any]:
         essay = _render_citations(state["draft"], state["content"])
@@ -704,11 +751,11 @@ class EssayWorkflow:
         # The last three items only feed the tracing events shown in the UI.
         specs = [
             ('planner', self._plan_node, ['task'], {'task': 'user'}, 'Plan before writing to establish a thesis and evidence needs.'),
-            ('research_plan', self._initial_research_node, ['task', 'content'], {'task': 'user', 'content': 'prior research'}, 'Research reads the topic; the outline is first combined with evidence in Write.'),
+            ('research_plan', self._initial_research_node, ['task', 'content', 'research_queries'], {'task': 'user', 'content': 'prior research', 'research_queries': 'prior research'}, 'Research reads the topic; the outline is first combined with evidence in Write.'),
             ('generate', self._write_node, ['task', 'plan', 'content', 'draft', 'critique', 'revision_number'], {'task': 'user', 'plan': 'planner', 'content': 'Research MCP', 'draft': 'previous generate', 'critique': 'reflect', 'revision_number': 'research_critique'}, 'Combine the outline, accumulated evidence, previous draft, and feedback.'),
             ('reflect', self._review_node, ['task', 'draft', 'revision_number'], {'task': 'user', 'draft': 'generate', 'revision_number': 'research_critique'}, 'Review an actual draft before deciding whether to research again.'),
             ('gate', self._gate_node, ['revision_number', 'max_revisions', 'review_approved', 'review_summary'], {'review_approved': 'parsed model decision', 'max_revisions': 'user', 'revision_number': 'research_critique', 'review_summary': 'reflect'}, 'Code ends when approved or at the revision limit; otherwise return to research.'),
-            ('research_critique', self._follow_up_research_node, ['task', 'critique', 'content', 'revision_number'], {'task': 'user', 'critique': 'reflect', 'content': 'prior research', 'revision_number': 'previous round'}, 'Investigate feedback, preserve sources, and increment the revision count even when tools are skipped.'),
+            ('research_critique', self._follow_up_research_node, ['task', 'critique', 'content', 'revision_number', 'research_queries'], {'task': 'user', 'critique': 'reflect', 'content': 'prior research', 'revision_number': 'previous round', 'research_queries': 'prior research'}, 'Investigate feedback, preserve sources, and increment the revision count even when tools are skipped.'),
             ('answer', self._answer_node, ['draft', 'content', 'revision_number'], {'draft': 'generate', 'content': 'Research MCP', 'revision_number': 'research_critique'}, 'Deliver the current draft without another model call.'),
         ]
         for name, function, reads, origins, rationale in specs:
@@ -731,7 +778,7 @@ class EssayWorkflow:
         # Build the initial State and run the graph to completion (ainvoke returns the final State).
         state: EssayState = {
             "task": topic, "research_date": _current_date(), "plan": "", "draft": "",
-            "final_essay": "", "critique": "", "content": [],
+            "final_essay": "", "critique": "", "content": [], "research_queries": [],
             "revision_number": 0, "max_revisions": max_revisions,
             "review_approved": False, "review_summary": "", "next_route": "",
         }
