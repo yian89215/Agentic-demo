@@ -9,8 +9,6 @@ import threading
 import time
 from pathlib import Path
 from typing import List
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 import arxiv
 from mcp.server.fastmcp import FastMCP
@@ -78,39 +76,13 @@ def search_papers(topic: str, max_results: int = 5) -> List[str]:
             "pdf_url": paper.pdf_url,
             "published": str(paper.published.date()),
         }
+        if paper.doi:
+            papers_info[paper_id]["doi"] = paper.doi
 
     with file_path.open("w", encoding="utf-8") as json_file:
         json.dump(papers_info, json_file, indent=2, ensure_ascii=False)
     print(f"Results are saved in: {file_path}")
     return paper_ids
-
-
-@mcp.tool()
-def tavily_search(query: str, max_results: int = 2) -> str:
-    """Search general web sources with Tavily; requires TAVILY_API_KEY in the server environment."""
-    key = os.getenv("TAVILY_API_KEY", "").strip()
-    if not key:
-        raise ValueError("Tavily is unavailable: set TAVILY_API_KEY in the local .env and restart the service.")
-    if not query.strip():
-        raise ValueError("Tavily query must not be empty.")
-    request = Request(
-        "https://api.tavily.com/search",
-        data=json.dumps({"query": query.strip()[:300], "max_results": max(1, min(5, max_results)),
-                         "search_depth": "basic", "include_answer": False,
-                         "include_raw_content": False}).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=30) as response:
-            data = json.load(response)
-    except HTTPError as exc:
-        raise RuntimeError(f"Tavily search failed (HTTP {exc.code}); check credentials, quota, or service status.") from None
-    except (URLError, TimeoutError):
-        raise RuntimeError("Tavily search failed: connection error or timeout.") from None
-    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
-        raise ValueError("Tavily returned an invalid results payload.")
-    return json.dumps({"results": data["results"][:max(1, min(5, max_results))]}, ensure_ascii=False)
 
 
 @mcp.tool()

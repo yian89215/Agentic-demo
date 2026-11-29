@@ -1,117 +1,166 @@
 # 以 LangGraph 與 MCP 實作學術寫作 Agentic Workflow
 
-這個 Essay Writer 以 LangGraph 的 `State`、節點（Node）與條件邊（Conditional Edge）組成多階段寫作流程，並透過 MCP（Model Context Protocol）搜尋 arXiv 上的國際學術論文，搭配審稿與補查形成的 Agentic Loop 反覆精煉稿件。網頁介面支援中英雙語切換（預設為繁體中文，Agent 節點名稱統一維持英文），並提供排版閱讀器檢視最終文章與執行紀錄。
+這個專案將學術寫作拆成規劃、研究、撰寫與整篇審稿，再以 LangGraph 的共享狀態與條件路由串接，形成可補查、改寫並追蹤執行過程的 Agentic Workflow。我希望透過這個作品呈現三個實作重點：如何分配模型與程式的責任、如何讓外部證據進入修訂迴圈，以及如何讓使用者檢視每次決策的依據。
 
-**網頁動態Demo: http://127.0.0.1:8000/**
-| 組成面向 | 實作重點 |
+**展示網址：<http://127.0.0.1:8000/>**
+
+我製作此專案的動機是為了透過實際動手開發，深入理解 **LangGraph**、**LangChain** 與 **MCP（Model Context Protocol）** 的運作邏輯與系統整合方式，作為個人學習歷程的初步驗證與成果展示，目標是從零建立可運作的完整 Agentic Workflow，驗證多節點狀態流轉與工具調用機制。
+
+* **學習教材與參考基礎**：
+  * 參考 [LangGraph/LangChain 學習影片](https://youtu.be/cUfLrn3TM3M) 與 [AI Agents in LangGraph](https://www.deeplearning.ai/courses/ai-agents-in-langgraph)，沿用其基礎寫作框架與核心 Agentic Loop（`Plan` → `Research` → `Write` → `Review`）。
+  * 參考 [MCP: Build Rich-Context AI Apps with Anthropic](https://www.deeplearning.ai/courses/mcp-build-rich-context-ai-apps-with-anthropic)，導入 MCP Server 與多伺服器 Client 的架設方式。
+* **本地化改寫與系統整合**：
+  * 將原本的教學用 Notebook 改寫為可部署於本機獨立運行的完整專案，並將雲端模型替換為串接本機 **Ollama** 推理。
+  * 把外部工具呼叫整合進 MCP 架構中，並補上**完整流程的運作介面：<http://127.0.0.1:8000/>**，方便觀察每一步驟與節點的實際狀態，進而針對實作過程遇到的問題逐步調整細節。
+
+### 實作問題與延伸優化
+
+在開發與測試過程中，進行了以下架構拆解與功能擴充：
+
+* **限制 Writer 的引用來源**
+  * Research 為通過相關性檢查的 arXiv 論文指定本次執行的固定編號。Writer 只能用收到的編號，例如 `[[cite:R3]]`。Python 移除未知編號，遇到手寫網址、DOI、常見作者年份、數字引用或書目標題時拒絕接受該稿。
+* **分離寫作風格與檢索關鍵字**
+  * **問題**：若題目包含「參照 XX 會議的寫法」等風格描述，直接送入論文檢索會干擾搜尋精準度。
+  * **解法**：改為先讓模型產出精簡的查詢詞，再透過程式邏輯過濾掉風格指令後才執行檢索。
+* **導入 MCP 工具動態調用**
+  * **問題**：原 LangGraph 課程範例中採用直接寫死的工具呼叫方式，擴充性受限。
+  * **解法**：全數改用 MCP Server 架構封裝工具，讓模型依據當前任務需求自由選擇並執行工具。
+* **網頁動態追蹤執行過程**
+  * 製作動態視覺化網頁，即時呈現 Agentic Workflow 的實際運作路徑、各節點輸出與 State 讀寫變化，幫助理解整體流程並快速定位可優化的環節。
+### 限制
+
+* **審稿與生成共用同一模型：** 實務上審稿階段通常會配置與研究、撰寫不同的模型以降低同源偏誤，但受限於本機硬體與儲存容量，目前各階段暫時使用相同的本機模型。
+
+
+## 技術架構與分工
+
+| 技術 | 在本專案中的責任 |
 | --- | --- |
-| LangGraph（State、Node、條件邊） | 以 `StateGraph(EssayState)` 串接 `Planning Agent`、`Researcher Agent`、`Writer Agent`、`Review Agent` 與 `gate` 條件邊，依狀態決定進入修訂迴圈或結束輸出。 |
-| MCP 與工具呼叫 | `Researcher Agent` 透過 Research MCP Server 呼叫 `search_papers` 檢索論文，再以 `extract_info` 擷取摘要與連結，作為寫作與補查的外部證據。 |
-| Agentic Loop | `Review Agent` 提出修改意見後由 `gate` 判斷交付或回到 `Researcher Agent` 補查；接著由，`Writer Agent` 依據回饋改寫稿件。 |
-| Prompt 與介面設計 | `Planning Agent` 與 `Writer Agent` 產出結構化大綱與 Markdown 稿件；`Researcher Agent` 與 `Review Agent` 要求輸出 JSON 供程式解析決策。 |
+| LangGraph | 以 `StateGraph(EssayState)` 管理共享狀態、節點執行順序與修訂迴圈。 |
+| LangChain messages | 使用 `SystemMessage` 定義角色與規則，使用 `HumanMessage` 傳入當輪任務與資料。 |
+| MCP | 將搜尋、資料讀取與提示詞能力封裝成可探索、可呼叫的工具及資源。 |
+| Ollama／Anthropic | 執行規劃、工具選擇、寫作與審查等模型任務；目前整個流程共用一組模型設定。 |
+| Python HTTP／SSE | 提供本機網頁與執行 API，持續將節點狀態和執行紀錄送至瀏覽器。 |
 
-因為本機硬體容量有限，目前各節點預設共用 Ollama 的 `qwen3.5:4b`，也可整體切換為 Anthropic 模型；後續規劃進一步支援逐節點指定模型。[模型設定](.env.example)
+模型負責提出搜尋選擇、產生文章及審查意見。Python 負責驗證結構化輸出、限制工具呼叫、檢查來源相關性、驗證引用並執行停止條件。
 
-## 為什麼這樣安排順序？
+## LangGraph：State、Node 與路由
 
-- **Planning Agent 放在 Writer Agent 之前。** 先建立主張、段落架構與所需證據問題，讓後續撰寫有清楚脈絡可依循。目前首次檢索聚焦於原題與核心概念，至 `Writer Agent` 階段再將大綱與研究筆記整合撰寫。
-- **Review Agent 之後才決定是否補查。** 先產出實際稿件再進行審稿；若需要修訂，下一輪 `Researcher Agent` 就能針對具體缺口補充檢索，也能判斷當輪只需改寫文字而不必額外查論文。
-- **由程式決定停止條件。** 兼顧模型對稿件品質的判斷與工作流執行的可預期終點：審稿通過可提前結束，達到修訂上限則交付當前稿件，並於事件紀錄中區分結束原因。
+### State：節點之間共享的資料
 
-## 為什麼這樣安排順序？
+`EssayState` 定義一次寫作執行需要的欄位。節點讀取需要的資料並回傳更新，後續節點會共享讀取更新後的 State。
 
-- **Planning 放在 Write 之前。** 我想讓 Write 有主張和段落可依循，所以先留下大綱。雖然大綱也會列出所需證據，目前首次 Research 只讀原題，直到 Write 才把大綱和研究筆記放在一起。
-- **Review 之後才決定是否補查。** 我讓模型先看實際寫出的稿件。若需要修訂，下一輪 Research 就有具體意見可用，也能判斷這次只需改寫文字。
-- **由程式決定停止。** 我想保留模型判斷稿件是否符合要求的空間，也希望一次執行有明確終點。所以 Review 可以提早通過，額度用完則交付當前稿，事件會分別記下原因。
-
-## Prompt 做過哪些調整？
-
-查詢測試裡有個例子：題目是 `Cough to music system HCI research`，後面卻接著 `write like ACM CSCW, ACM CHI`。文風要留給 Write；我在 Research 的 prompt 要求保留主題、排除文風，再用程式清理查詢。測試檢查清理後的字串只剩研究主題。
-
-Research returns `use_tools`, `use_arxiv`, `queries`, `use_tavily`, and `tavily_queries`. The model chooses arXiv, Tavily, both, or neither; Python validates and executes the bounded MCP calls. Missing queries fall back to the topic only for a selected provider. Invalid decision JSON preserves the arXiv fallback and never enables Tavily. Review returns `decision`, `reason`, and `feedback`; only a parsed `approve` counts as approval.
-
-Write must cite URLs supplied by Research and avoid invented citations. Tavily excerpts are web search evidence, not full paper verification. These changes have not been evaluated systematically for writing quality.
+核心欄位是 `task`、`plan`、`content`、`draft`、`critique`。其餘欄位用於記錄研究截止日、控制修訂與保存交付稿件。
 
 <details>
-<summary>各節點的 system prompt 原文</summary>
+<summary>展開查看 <code>EssayState</code> 欄位</summary>
 
-以下對應目前工作流常數；文字輸出使用臺灣繁體中文，論文原名與搜尋語法保留原文。
-
-Planning
-
-```text
-You are an expert essay planner. Make a useful outline for the topic. Include a thesis, section notes, and what evidence is needed. Interpret 'X to Y' as transforming X into Y unless the user says otherwise. Output only a numbered outline, not a draft. No sources have been retrieved yet: do not invent papers, authors, years, findings, or URLs. Mark evidence needs as questions. Use Taiwan Traditional Chinese (Taiwan vocabulary such as 程式碼、除錯、資料) for all outline text; preserve original paper titles.
-```
-
-Research
-
-```text
-You are an academic researcher. Decide whether to use arXiv search_papers (followed by extract_info), Tavily tavily_search for web sources, both, or neither. Return JSON only: {"use_tools": true or false, "use_arxiv": true or false, "queries": [one or two short English arXiv queries], "use_tavily": true or false, "tavily_queries": [one or two web queries]}. Use only available tools. Tavily can find conference papers and other web sources outside arXiv. Choose tools only when they help; use_tools=false skips all searches. Keep the topic's core concept in every query. Exclude writing instructions, output format, and venue names mentioned only as style examples. Keep search queries in English; any explanatory text must use Taiwan Traditional Chinese. Use arXiv field syntax and AND between two or three core concepts, e.g. all:"large language models" AND all:programming AND all:education.
-```
-
-Write
-
-```text
-You are an essay writer. Write a coherent essay following the outline and the user's requested length and style. Write in Taiwan Traditional Chinese, preserving original paper titles. Use the research notes only where relevant. Cite the supplied source URL when making a sourced claim. Web search excerpts are not full papers; do not infer unsupported findings. Never invent sources, citations, facts, or search results. If research is missing, do not claim the essay is source-backed. The outline and previous draft are not evidence. Cite only titles and URLs present in Research notes. Separate research findings from your own examples and suggestions. Use Taiwan vocabulary such as 程式碼、除錯、資料.
-```
-
-Review
-
-```text
-You are an essay editor. Review the draft against the user's topic. Return JSON only: {"decision": "approve" or "revise", "reason": "one sentence explaining the decision", "feedback": "specific actionable comments"}. Approve when the draft meets the request. Do not rewrite the essay. Write reason and feedback in Taiwan Traditional Chinese; preserve original paper titles.
-```
+| 欄位 | 型別 | 代表意義 |
+| --- | --- | --- |
+| `task` | `str` | 使用者輸入的文章主題與寫作要求。 |
+| `research_date` | `str` | 執行開始時的伺服器當地日期，格式為 `YYYY-MM-DD`，提供給搜尋提示作為參考日期。 |
+| `plan` | `str` | Planning 產生的大綱、主張與證據需求。 |
+| `draft` | `str` | 目前完整稿件，含 `[[cite:R1]]` 等引用標記。每次改寫後更新。 |
+| `final_essay` | `str` | 交付的文章，含轉換後的引用標記及 Python 產生的書目。 |
+| `critique` | `str` | Reflect 回傳的修訂意見，供補查與改寫使用。 |
+| `content` | `list[dict[str, str]]` | 各輪累積且通過相關性檢查的 arXiv 論文，含引用編號、標題、摘要及網址。 |
+| `revision_number` | `int` | 修訂輪次。初稿為第 0 版，補查節點執行後加一。 |
+| `max_revisions` | `int` | 初稿之後允許改寫的次數。網頁與 HTTP API 接受 0–3，預設為 2。 |
+| `review_approved` | `bool` | 模型回傳 `approve` 且草稿至少引用一筆 Research 來源時為真。 |
+| `review_summary` | `str` | 當輪審稿結果的理由。 |
+| `next_route` | `str` | `gate` 決定的下一步，為 `answer` 或 `research_critique`。 |
 
 </details>
 
-<details>
-<summary>Research 的上限、錯誤處理與修訂計數</summary>
+### Node：各階段的任務
 
-- Each provider accepts at most two queries per round and requests two results per query. arXiv parsing retains at most three IDs. Queries are limited to 120 characters (80 for fallback text); source summaries are capped at 1,800 characters. Web sources are deduplicated by URL across rounds.
-- Search failures record warnings and writing continues. An arXiv HTTP 429 stops the remaining arXiv queries for that round; independently selected Tavily searches can still run. Invalid model JSON never enables Tavily.
-- 網頁可選修訂 0–5 次，預設 2 次；模型審稿通過便提前結束，未通過則修訂至所選上限。首稿不占額度；每次經過 Research 補查節點，計數加一。上限為 0 時直接略過 Review，現行程式同樣記為 `revision_limit`。
-- `answer` 只用當前稿件發出完成事件，不寫入 State。
+新執行依序顯示 Planning、Research、Writing、Review。歷史紀錄保留原本的節點與稿件。
+
+<details>
+<summary>展開查看 <code>Node</code> 全部欄位</summary>
+
+- **Planning規劃**
+  - `planner`：建立大綱、核心主張與待查證問題；尚未取得來源時不應捏造引用。
+    證據需求可寫成問句或帶標籤的陳述句。驗證失敗時，事件保留被退回的大綱與具體原因，供檢視重試結果。
+- **Research研究**
+  - `research_plan`：從 `state['task']` 尋找初始寫作資料，決定是否搜尋 arXiv。
+  - `research_critique` 依 `state['critique']` 的審稿意見決定是否補查，並將修訂輪數加一。即使跳過工具也會計數。
+  - Research 對搜尋結果執行相關性檢查後，直接收錄論文，不查詢出版登錄資料。
+- **Writing寫作**
+  - `generate` 結合題目、大綱與引用目錄。修訂時也帶入上一稿和審稿意見，產生本輪完整稿件。
+- **Review審稿**
+  - `reflect` 將題目、完整草稿、引用位置及已引用的來源摘錄一起送進模型，回傳 `decision`、`reason` 與 `feedback`。
+- **交付**
+  - `answer` 轉換引用標記、產生書目，並將交付稿寫入 `state['final_essay']`。
 
 </details>
 
+### Edge：固定路徑與條件路徑
 <details>
-<summary>我目前看見的限制</summary>
+<summary>展開查看 <code>Edge</code> 全部欄位</summary>
 
-- Research uses arXiv and optionally Tavily web search. arXiv relevance filtering is basic; web search results and excerpts still require human relevance and source verification.
-- Review 只比較原題與稿件。要知道一篇論文是否支持文中的主張，還要逐項核對來源。
-- 狀態只保留在單次執行中，工作流沒有設定 checkpoint，服務重啟後無法接續。預載 JSON 是獨立的歷史紀錄。
+固定路徑先規劃、研究，再產生草稿。
+
+```text
+START → planner → research_plan → generate
+generate → reflect → gate（修訂上限大於 0）
+generate → gate（修訂上限為 0，略過 Reflect）
+```
+
+到達 `gate` 後，依 State 選擇條件路徑。
+
+| 條件 | 下一步 | 紀錄結果 |
+| --- | --- | --- |
+| 修訂上限為 0 | `answer → END` | `revision_limit`，直接交付初稿。 |
+| 審稿通過 | `answer → END` | `approved`，提前交付或在最後一輪通過後交付。 |
+| 審稿未通過，且修訂輪數小於上限 | `research_critique → generate` | `needs_revision`，依回饋決定是否補查，再改寫全文。 |
+| 審稿未通過，且已達修訂上限 | `answer → END` | `revision_limit`，交付當前稿件。 |
 
 </details>
 
-<details>
-<summary>哪些沿用範例，哪些是我的練習？</summary>
+每次執行以伺服器當地日期作為搜尋提示的參考日期。Research 的搜尋提示也會考量題目指定的時間範圍；系統不另行核對論文出版日期。
 
-本機 LangGraph Essay Writer notebook 提供 Planning、Research、Write、Review、補查與限制修訂次數的骨架；MCP 課程範例提供論文工具與多伺服器 CLI。<br>
-The notebook calls TavilyClient directly. This integration first used arXiv MCP, then added optional Tavily search as `tavily_search` on the same local Research MCP Server. Provider selection, tracing, query cleanup, early approval, and the web UI are project adaptations. Original course files are unchanged.
+引用目錄收錄通過相關性檢查的 arXiv 論文，不要求 DOI 或正式出版版本。每輪最多搜尋兩次，每次最多取得兩筆論文。
 
-</details>
+Reflect 審閱整篇稿件，並查看當中引用的來源摘錄。草稿沒有引用 Research 來源時，審稿會要求補上相關引用。達修訂上限時，系統仍可交付當前稿件。
+
+每輪寫作完成後，Python 依正文首次引用的順序產生編號如 `[1]`、`[2]`，並在稿末列出參考文獻。每篇來源只列一次，書目包含可取得的作者、出版年、篇名、期刊或會議名稱及 DOI 連結。Writing 頁和交付稿使用相同格式；內部標記仍供審稿定位使用。
+
+一般研究可先用具辨識度的術語搜尋 arXiv，必要時才加入第二個條件。
+
+## MCP：外部工具如何進入工作流
+
+網頁工作流只連接本機 Research MCP Server。模型選擇搜尋工具，Python 驗證後執行有次數上限的呼叫。引用編號表示來源已由 Research 收錄，論述是否符合摘錄由 Reflect 檢查。
+
+| 工具 | 用途 |
+| --- | --- |
+| `search_papers` | 依題目搜尋 arXiv 論文並儲存資料。 |
+| `extract_info` | 讀取已儲存論文的出版資料、摘要與連結，作為研究及查核的輸入。 |
+
+
 
 ## 快速開始
 
-準備 Python 3.10+ 與 uv。要用預設模型寫自己的題目，請先啟動 Ollama 並備妥 `qwen3.5:4b`。在專案根目錄用 Bash 執行：
+需要 Python 3.10+ 與 uv。使用預設模型時，請先啟動 Ollama 並備妥 `qwen3.5:4b`；使用 Anthropic 時則需 API 金鑰。在專案根目錄以 Bash 執行：
 
 ```bash
+# Copy only when setting up a new local environment.
 cp .env.example .env
 uv sync --frozen
 uv run --frozen mcp-demo-web
 ```
 
-在瀏覽器開啟 `http://127.0.0.1:8000` 即可查看預載的實際執行紀錄。服務直接在本機執行。
+開啟 <http://127.0.0.1:8000/> 可查看預載紀錄，或輸入自己的主題並按下「開始寫作」。修訂上限為 0–3，預設 2。模型提示詞使用英文。大綱、文章與審稿意見優先使用題目指定的輸出語言，其次依原始輸入的主要語言，並區分繁體、簡體和地區用語。論文原名保留原文。
 
-終端機聊天介面另需 Node.js/npx 與 uvx。先執行 `uv run --frozen mcp-demo --check-config` 檢查設定，再用 `uv run --frozen mcp-demo` 啟動。
+Windows Git Bash 可使用 `bash ./scripts/start.sh --web` 啟動網頁，或使用 `bash ./scripts/start.sh` 啟動 CLI。
 
-Windows Git Bash 可用 `bash ./scripts/start.sh --web` 啟動網頁，或用 `bash ./scripts/start.sh` 啟動 CLI；腳本會檢查 Node.js。首次安裝套件與搜尋 arXiv 需要網路。模型設定見 [.env.example](.env.example)，實際金鑰請放在本機 `.env`。
+## 程式碼導覽
 
-## 參考學習資源
+| 路徑 | 內容 |
+| --- | --- |
+| [essay_workflow.py](src/mcp_demo/workflows/essay_workflow.py) | 先看 `EssayState` 與各階段的 prompt，再從 `EssayWorkflow._build_graph()` 查看節點順序。Gate 決定交付或讓 Research 依整篇審稿回饋進入下一輪。 |
+| [trace.js](src/mcp_demo/web/trace.js) | 顯示各節點實際讀取與寫回的 State、提示詞及執行結果。 |
+| [llm_client.py](src/mcp_demo/client/llm_client.py) | Ollama／Anthropic 模型介接。 |
+| [server_registry.json](config/server_registry.json) | MCP 子程序啟動與檔案存取範圍。 |
 
-Optional Tavily setup: obtain an API key from [Tavily](https://app.tavily.com/) and set `TAVILY_API_KEY=your-key` in the local `.env`, then restart the web service or CLI. Leave it empty for arXiv-only research. The web workflow advertises Tavily to the model only when the key is set and the connected server exposes `tavily_search`. The tool uses the [Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) with a 30-second timeout and basic search, through Python's standard library; no extra package or MCP process is required. Tool arguments and run records never include the key. Calls use the configured Tavily account's quota; real searches require network access.
-
-- [YouTube 學習影片](https://youtu.be/cUfLrn3TM3M)
-- [MCP: Build Rich-Context AI Apps with Anthropic](https://www.deeplearning.ai/courses/mcp-build-rich-context-ai-apps-with-anthropic)
-- [AI Agents in LangGraph](https://www.deeplearning.ai/courses/ai-agents-in-langgraph)
-
-
+Reflect 回傳整篇審稿意見。需要修訂時，Research 依這些意見判斷是否呼叫搜尋工具。Writer 再帶入研究資料和上一版草稿，產生下一版全文。

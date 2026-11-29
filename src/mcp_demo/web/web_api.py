@@ -22,6 +22,7 @@ from mcp_demo.workflows.essay_workflow import EssayWorkflow
 
 
 STATIC_DIR = Path(__file__).resolve().parent
+DEFAULT_MAX_REVISIONS = 2
 RUNS: dict[str, "Run"] = {}
 RUNS_LOCK = threading.Lock()
 
@@ -42,7 +43,7 @@ def json_safe(value: object) -> object:
 
 
 class Run:
-    def __init__(self, query: str, max_revisions: int = 1) -> None:
+    def __init__(self, query: str, max_revisions: int = DEFAULT_MAX_REVISIONS) -> None:
         self.id = uuid4().hex
         self.query = query
         self.max_revisions = max_revisions
@@ -140,9 +141,9 @@ class Handler(BaseHTTPRequestHandler):
             query = payload.get("query", "")
             if not isinstance(query, str) or not query.strip():
                 raise ValueError("Enter an essay topic")
-            max_revisions = payload.get("max_revisions", 1)
-            if type(max_revisions) is not int or not 0 <= max_revisions <= 5:
-                raise ValueError("max_revisions must be an integer from 0 to 5")
+            max_revisions = payload.get("max_revisions", DEFAULT_MAX_REVISIONS)
+            if type(max_revisions) is not int or not 0 <= max_revisions <= 3:
+                raise ValueError("max_revisions must be an integer from 0 to 3")
         except (ValueError, json.JSONDecodeError, AttributeError) as exc:
             self.send_json(400, {"error": str(exc)})
             return
