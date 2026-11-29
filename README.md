@@ -67,15 +67,6 @@ uv run --frozen mcp-demo-web
 
 審稿與生成目前共用同一個本機模型。實務上建議審稿使用不同模型以降低同源偏誤，但受限於本機硬體與儲存空間，暫未實作。
 
-## 程式碼導覽
-
-| 路徑 | 內容 |
-| --- | --- |
-| [essay_workflow.py](src/mcp_demo/workflows/essay_workflow.py) | `EssayState`、各階段 prompt、`_build_graph()` 的節點與路由 |
-| [trace.js](src/mcp_demo/web/trace.js) | 前端顯示各節點讀寫的 State 與提示詞 |
-| [llm_client.py](src/mcp_demo/client/llm_client.py) | Ollama / Anthropic 模型介接 |
-| [server_registry.json](config/server_registry.json) | MCP 子程序啟動與檔案存取範圍 |
-
 ## 學習參考
 
 - [LangGraph/LangChain 學習影片](https://youtu.be/cUfLrn3TM3M)、[AI Agents in LangGraph](https://www.deeplearning.ai/courses/ai-agents-in-langgraph)：沿用 Plan → Research → Write → Review 的基礎迴圈
